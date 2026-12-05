@@ -1,0 +1,15 @@
+[Unit]
+Description=FiveM server (txAdmin)
+After=network-online.target mariadb.service
+
+[Service]
+User=fxserver
+WorkingDirectory=/home/fxserver/server
+ExecStart=/home/fxserver/server/run.sh
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

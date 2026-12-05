@@ -1,0 +1,302 @@
+diff --git a/.github/workflows/build_wine_windows.yml b/.github/workflows/build_wine_windows.yml
+new file mode 100644
+index 00000000..ce9f34b0
+--- /dev/null
++++ b/.github/workflows/build_wine_windows.yml
+@@ -0,0 +1,175 @@
++name: Build patched FiveM
++
++on:
++  workflow_dispatch:
++
++permissions:
++  contents: write
++
++jobs:
++  build:
++    runs-on: windows-2022
++
++    env:
++      CFX_PRODUCT_NAME: fivem
++      CFX_DRY_RUN: "true"
++      CFX_RETAIL_BUILD: "false"
++
++      CI: "true"
++      CI_PROJECT_DIR: ${{ github.workspace }}
++      CI_COMMIT_REF_NAME: ${{ github.ref_name }}
++      CI_COMMIT_SHA: ${{ github.sha }}
++
++    steps:
++      - name: Checkout
++        uses: actions/checkout@v4
++        with:
++          submodules: recursive
++          fetch-depth: 1
++
++      - name: Setup Python 3.11
++        uses: actions/setup-python@v5
++        with:
++          python-version: "3.11"
++
++      - name: Force node-gyp to Python 3.11
++        shell: pwsh
++        run: |
++          $python = (Get-Command python).Source
++
++          echo "PYTHON=$python" >> $env:GITHUB_ENV
++          echo "npm_config_python=$python" >> $env:GITHUB_ENV
++
++          python -m pip install --upgrade pip
++          python -m pip install setuptools
++
++      - name: Select installed Windows SDK
++        shell: pwsh
++        run: |
++          $ErrorActionPreference = 'Stop'
++
++          $sdkRoot = 'C:\Program Files (x86)\Windows Kits\10'
++          $sdkLibRoot = Join-Path $sdkRoot 'Lib'
++          $sdkIncludeRoot = Join-Path $sdkRoot 'Include'
++
++          $sdkVersions = Get-ChildItem $sdkLibRoot -Directory |
++            Where-Object {
++              (Test-Path (Join-Path $_.FullName 'um\x64\WindowsApp.lib')) -and
++              (Test-Path (Join-Path $sdkIncludeRoot "$($_.Name)\um\Windows.h"))
++            } |
++            Sort-Object {
++              try { [version]$_.Name }
++              catch { [version]'0.0.0.0' }
++            } -Descending
++
++          $sdk = $sdkVersions | Select-Object -First 1
++
++          if (-not $sdk) {
++            throw "No usable Windows SDK was found under '$sdkRoot'."
++          }
++
++          $version = $sdk.Name
++          $include = Join-Path $sdkIncludeRoot $version
++          $lib = $sdk.FullName
++
++          "WindowsSdkDir=$sdkRoot\" >> $env:GITHUB_ENV
++          "WindowsSDKVersion=$version\" >> $env:GITHUB_ENV
++          "WindowsSdkLibVersion=$version\" >> $env:GITHUB_ENV
++          "WindowsSDKLibPath=$lib" >> $env:GITHUB_ENV
++          "WindowsSDKIncludePath=$include" >> $env:GITHUB_ENV
++          "CFX_WINDOWS_SDK=$version" >> $env:GITHUB_ENV
++
++          Write-Host "Using Windows SDK $version"
++          Write-Host "Include: $include"
++          Write-Host "Lib: $lib"
++
++      - name: Build FiveM client
++        shell: pwsh
++        run: |
++          .\code\tools\ci\build_client.ps1
++
++      # data/redist/crt ships an older runtime than the runner's compiler, and code built with MSVC 14.40+ crashes on an older msvcp140 (constexpr std::mutex/condition_variable)
++      - name: Bundle matching VC++ runtime
++        shell: pwsh
++        run: |
++          $ErrorActionPreference = 'Stop'
++
++          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
++          $vsDir = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
++          $redistVersion = (Get-Content "$vsDir\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt" | Select-Object -First 1).Trim()
++          $crtDir = Get-ChildItem "$vsDir\VC\Redist\MSVC\$redistVersion\x64" -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
++
++          if (-not $crtDir) {
++            throw "No VC++ runtime found under '$vsDir\VC\Redist\MSVC\$redistVersion\x64'."
++          }
++
++          Copy-Item -Force "$($crtDir.FullName)\*.dll" caches\fivereborn\bin\
++
++          Write-Host "Bundled VC++ runtime $redistVersion from $($crtDir.FullName)"
++          Get-ChildItem caches\fivereborn\bin\msvcp140.dll, caches\fivereborn\bin\vcruntime140.dll |
++            ForEach-Object { Write-Host "$($_.Name) $($_.VersionInfo.FileVersion)" }
++
++      - name: Upload client
++        uses: actions/upload-artifact@v4
++        if: always()
++        with:
++          name: fivem-client
++          include-hidden-files: true
++          path: caches/fivereborn/**
++
++      - name: Package release
++        shell: pwsh
++        run: |
++          $ErrorActionPreference = 'Stop'
++
++          $stage = Join-Path $env:RUNNER_TEMP 'release\FiveM'
++          New-Item -ItemType Directory -Force $stage | Out-Null
++          Copy-Item -Recurse -Force caches\fivereborn\* $stage
++
++          Move-Item (Join-Path $stage 'CitizenFX.exe') (Join-Path $stage 'FiveM.exe')
++          # an empty FiveM.exe.formaldev makes the launcher skip its update check, which would otherwise replace these files with the official build
++          New-Item -ItemType File (Join-Path $stage 'FiveM.exe.formaldev') | Out-Null
++
++          7z a -tzip fivem-client.zip $stage
++          if ($LASTEXITCODE -ne 0) { throw "7z failed with exit code $LASTEXITCODE" }
++
++      - name: Publish release
++        shell: pwsh
++        env:
++          GH_TOKEN: ${{ github.token }}
++        run: |
++          $ErrorActionPreference = 'Stop'
++
++          $tag = "build-${{ github.run_number }}"
++          $shortSha = "${{ github.sha }}".Substring(0, 9)
++
++          $notes = @("FiveM client built from ${{ github.sha }}. Extract the FiveM folder and follow https://izmystic.dev/blog/fivem-on-linux")
++
++          $previous = gh release list --limit 1 --exclude-drafts --json tagName | ConvertFrom-Json
++          if ($LASTEXITCODE -ne 0) { throw "gh release list failed with exit code $LASTEXITCODE" }
++
++          if ($previous) {
++            $previousTag = $previous[0].tagName
++            $compare = gh api "repos/${{ github.repository }}/compare/$previousTag...${{ github.sha }}" | ConvertFrom-Json
++            if ($LASTEXITCODE -ne 0) { throw "gh api compare failed with exit code $LASTEXITCODE" }
++
++            $notes += ""
++            $notes += "## Changes since $previousTag"
++            $notes += ""
++            foreach ($commit in $compare.commits) {
++              $subject = ($commit.commit.message -split "`n")[0]
++              $notes += "- $subject ($($commit.sha.Substring(0, 9)))"
++            }
++            $notes += ""
++            $notes += "**Full changelog:** https://github.com/${{ github.repository }}/compare/$previousTag...$tag"
++          }
++
++          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
++          $notes -join "`n" | Set-Content -Encoding utf8 $notesFile
++
++          gh release create $tag fivem-client.zip `
++            --target "${{ github.sha }}" `
++            --title "Build ${{ github.run_number }} ($shortSha)" `
++            --notes-file $notesFile `
++            --latest
++          if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+diff --git a/code/client/citicore/DllGameComponent.Win32.cpp b/code/client/citicore/DllGameComponent.Win32.cpp
+index f6a52e52..e0b707fd 100644
+--- a/code/client/citicore/DllGameComponent.Win32.cpp
++++ b/code/client/citicore/DllGameComponent.Win32.cpp
+@@ -21,6 +21,8 @@
+ 
+ #include <MinHook.h>
+ 
++#include <LaunchMode.h>
++
+ static NTSTATUS(NTAPI* g_origRtlRaiseException)(_In_ PEXCEPTION_RECORD ExceptionRecord);
+ static BOOL(NTAPI* g_origZwQueryDebugFilterState)(_In_ ULONG ComponentId, _In_ ULONG Level);
+ 
+@@ -37,7 +39,8 @@ struct HardErrorScope
+ 
+ 		// 19H1, Vb and Mn seem to adhere to this memory layout.
+ 		// Not sure about Fe and above, so taking out 20000.
+-		if (osBuildNumber >= 18362 && osBuildNumber < 19628)
++		// Wine reports a build in this range, but its _fltused is a stub in read-only .text with no LdrpDebugFlags before it
++		if (osBuildNumber >= 18362 && osBuildNumber < 19628 && !CfxIsWine())
+ 		{
+ 			auto fltUsed = (char*)GetProcAddress(GetModuleHandle(L"ntdll.dll"), "_fltused");
+ 			m_oldLdrFlags = *(int*)(fltUsed - 16);
+diff --git a/code/client/citicore/SEHTableHandler.Win32.cpp b/code/client/citicore/SEHTableHandler.Win32.cpp
+index d413b35d..6a0aaa12 100644
+--- a/code/client/citicore/SEHTableHandler.Win32.cpp
++++ b/code/client/citicore/SEHTableHandler.Win32.cpp
+@@ -14,6 +14,8 @@
+ 
+ #include <udis86.h>
+ 
++#include <LaunchMode.h>
++
+ static void* FindCallFromAddress(void* methodPtr, ud_mnemonic_code mnemonic = UD_Icall, bool breakOnFirst = false)
+ {
+ 	// return value holder
+@@ -210,7 +212,8 @@ extern "C" void DLL_EXPORT CoreRT_SetupSEHHandler(void* moduleBase, void* module
+ 			if (!internalAddress)
+ 			{
+ 				// and 2k3 to 7 don't even _have_ Rtlpx - so we directly hook the Rtl* function
+-				if (IsWindows8OrGreater())
++				// (Wine's ntdll doesn't match real ntdll's binary layout, so it never finds RtlpxLookupFunctionTable there either. Treat it like a downlevel OS)
++				if (IsWindows8OrGreater() && !CfxIsWine())
+ 				{
+ 					FatalError("Could not find RtlpxLookupFunctionTable - hooking RtlLookupFunctionTable directly. This will break on a Win8+ system since RtlpxLookupFunctionTable is supposed to exist!\n");
+ 				}
+diff --git a/code/client/launcher/UpdaterUI.cpp b/code/client/launcher/UpdaterUI.cpp
+index c7c5264d..80a524e0 100644
+--- a/code/client/launcher/UpdaterUI.cpp
++++ b/code/client/launcher/UpdaterUI.cpp
+@@ -15,6 +15,8 @@
+ 
+ #include "launcher.rc.h"
+ 
++#include <../citicore/LaunchMode.h>
++
+ #include <ShellScalingApi.h>
+ 
+ #include <winrt/Windows.Storage.Streams.h>
+@@ -1333,6 +1335,12 @@ std::unique_ptr<TenUIBase> UI_InitTen()
+ 		forceOff = true;
+ 	}
+ 
++	if (CfxIsWine())
++	{
++		// WinRT XAML Islands not implemented in Wine/Proton, fall back to the plain Win32 controls UI.
++		forceOff = true;
++	}
++
+ #ifdef IS_LAUNCHER
+ 	forceOff = true;
+ #endif
+diff --git a/code/premake5.lua b/code/premake5.lua
+index 7e445d6e..c38b2b1e 100644
+--- a/code/premake5.lua
++++ b/code/premake5.lua
+@@ -176,7 +176,7 @@ workspace "CitizenMP"
+ 
+ 		buildoptions { '/Zc:preprocessor' }
+ 
+-		systemversion '10.0.22000.0'
++		systemversion(os.getenv('CFX_WINDOWS_SDK') or '10.0.22000.0')
+ 	else
+ 		vectorextensions 'SSSE3'
+ 	end
+diff --git a/code/tools/ci/build_client.ps1 b/code/tools/ci/build_client.ps1
+index e4a853b8..4e10ce8c 100644
+--- a/code/tools/ci/build_client.ps1
++++ b/code/tools/ci/build_client.ps1
+@@ -63,9 +63,11 @@ try {
+         Invoke-RunMSBuild -Context $ctx -Tools $tools
+     }.GetNewClosure()
+ 
+-    Invoke-LogSection "Uploading symbols" {
+-        Invoke-UploadClientSymbols -Context $ctx -Tools $tools
+-    }.GetNewClosure()
++    if (!$ctx.IsDryRun) {
++        Invoke-LogSection "Uploading symbols" {
++            Invoke-UploadClientSymbols -Context $ctx -Tools $tools
++        }.GetNewClosure()
++    }
+ 
+     Invoke-LogSection "Building UI" {
+         Invoke-BuildUI -Context $ctx -Versions $versions
+diff --git a/code/tools/ci/psm1/cfxPackClient.psm1 b/code/tools/ci/psm1/cfxPackClient.psm1
+index 20629d2b..f53fab8d 100644
+--- a/code/tools/ci/psm1/cfxPackClient.psm1
++++ b/code/tools/ci/psm1/cfxPackClient.psm1
+@@ -95,8 +95,10 @@ function Invoke-PackClient {
+     Copy-Item -Force $bootstrapperPath $packRoot\CitizenFX.exe
+     Copy-Item -Force $bootstrapperPath $cachesRoot\CitizenFX.exe
+ 
+-    # From closed
+-    Copy-Item -Force $binRoot\RGL-ElevationHelper.exe $packRoot\
++    # From closed, which only exists on Cfx's own CI
++    if (Test-Path $binRoot\RGL-ElevationHelper.exe) {
++        Copy-Item -Force $binRoot\RGL-ElevationHelper.exe $packRoot\
++    }
+ 
+     # upload review jobs will use this compressed bootstrap file
+     Remove-Item -Force -ErrorAction ignore $bootstrapperCompressedPath

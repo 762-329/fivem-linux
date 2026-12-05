@@ -1,0 +1,7 @@
+# Add to the server.cfg txAdmin generates (via txAdmin's CFG Editor).
+set sv_lan 1
+set steam_webApiKey "YOUR-KEY-FROM-steamcommunity.com/dev/apikey"
+# NOTE: the server only advertises this to clients; it does not reject clients without a Steam ticket.
+set sv_enforceSteamAuth true
+# Server-side gate (see config/steam-allowlist):
+ensure steam-allowlist
