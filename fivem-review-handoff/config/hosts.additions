@@ -1,0 +1,5 @@
+# Optional telemetry block. Append to BOTH:
+#   /etc/hosts  (needs sudo)
+#   ~/.local/share/Steam/steamapps/compatdata/271590/pfx/drive_c/windows/system32/drivers/etc/hosts
+0.0.0.0 o432808.ingest.us.sentry.io
+0.0.0.0 crash-ingress.fivem.net

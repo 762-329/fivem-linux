@@ -1,0 +1,25 @@
+# generated 2026-12-05T04:43:55Z in a fresh clone of 762-329/fivem-linux
+HEAD: dc53c9da9bcde0e9f48abeee879e8a369d8eec33
+tree 2e68eb3ddb9a0c66557420ecc0328c734aec5a37
+parent 41349f07e700d2366c92e7b17e71159fcb74e69f
+parent 6381a41391cb21e66979af7a280201644bbd6760
+author mystic <izmystic@proton.me> 1793234595 -0400
+HEAD^2 tree: ba319375e46616a6f78dbd1f8a4e3cf603b32eb0
+upstream 6381a413 fetched from citizenfx/fivem, tree: ba319375e46616a6f78dbd1f8a4e3cf603b32eb0
+
+ .github/workflows/build_wine_windows.yml        | 175 ++++++++++++++++++++++++
+ code/client/citicore/DllGameComponent.Win32.cpp |   5 +-
+ code/client/citicore/SEHTableHandler.Win32.cpp  |   5 +-
+ code/client/launcher/UpdaterUI.cpp              |   8 ++
+ code/premake5.lua                               |   2 +-
+ code/tools/ci/build_client.ps1                  |   8 +-
+ code/tools/ci/psm1/cfxPackClient.psm1           |   6 +-
+ 7 files changed, 201 insertions(+), 8 deletions(-)
+
+:000000 100644 00000000 ce9f34b0 A	.github/workflows/build_wine_windows.yml
+:100644 100644 f6a52e52 e0b707fd M	code/client/citicore/DllGameComponent.Win32.cpp
+:100644 100644 d413b35d 6a0aaa12 M	code/client/citicore/SEHTableHandler.Win32.cpp
+:100644 100644 c7c5264d 80a524e0 M	code/client/launcher/UpdaterUI.cpp
+:100644 100644 7e445d6e c38b2b1e M	code/premake5.lua
+:100644 100644 e4a853b8 4e10ce8c M	code/tools/ci/build_client.ps1
+:100644 100644 20629d2b f53fab8d M	code/tools/ci/psm1/cfxPackClient.psm1
